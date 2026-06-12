@@ -161,14 +161,18 @@ static int rtl8211_config_aneg(struct phy_device *phydev)
 	 * description of the magic numbers.
 	 */
 	if (phydev->speed == SPEED_100 && phydev->autoneg == AUTONEG_DISABLE) {
-		phy_write(phydev, 0x17, 0x2138);
-		phy_write(phydev, 0x0e, 0x0260);
+		ret = phy_write(phydev, 0x17, 0x2138);
+		if (ret)
+			return ret;
+		ret = phy_write(phydev, 0x0e, 0x0260);
 	} else {
-		phy_write(phydev, 0x17, 0x2108);
-		phy_write(phydev, 0x0e, 0x0000);
+		ret = phy_write(phydev, 0x17, 0x2108);
+		if (ret)
+			return ret;
+		ret = phy_write(phydev, 0x0e, 0x0000);
 	}
 
-	return 0;
+	return ret;
 }
 
 static int rtl8211c_config_init(struct phy_device *phydev)
@@ -186,7 +190,9 @@ static int rtl8211f_config_init(struct phy_device *phydev)
 	int ret;
 
 	val = RTL8211F_ALDPS_ENABLE | RTL8211F_ALDPS_PLL_OFF | RTL8211F_ALDPS_XTAL_OFF;
-	phy_modify_paged_changed(phydev, 0xa43, RTL8211F_PHYCR1, val, val);
+	ret = phy_modify_paged_changed(phydev, 0xa43, RTL8211F_PHYCR1, val, val);
+	if (ret < 0)
+		return ret;
 
 	switch (phydev->interface) {
 	case PHY_INTERFACE_MODE_RGMII:
@@ -309,14 +315,22 @@ err_restore_page:
 
 static int rtl8211b_suspend(struct phy_device *phydev)
 {
-	phy_write(phydev, MII_MMD_DATA, BIT(9));
+	int ret;
+
+	ret = phy_write(phydev, MII_MMD_DATA, BIT(9));
+	if (ret)
+		return ret;
 
 	return genphy_suspend(phydev);
 }
 
 static int rtl8211b_resume(struct phy_device *phydev)
 {
-	phy_write(phydev, MII_MMD_DATA, 0);
+	int ret;
+
+	ret = phy_write(phydev, MII_MMD_DATA, 0);
+	if (ret)
+		return ret;
 
 	return genphy_resume(phydev);
 }
@@ -531,7 +545,8 @@ static bool rtlgen_supports_2_5gbps(struct phy_device *phydev)
 {
 	int val;
 
-	phy_write(phydev, RTL821x_PAGE_SELECT, 0xa61);
+	if (phy_write(phydev, RTL821x_PAGE_SELECT, 0xa61))
+		return false;
 	val = phy_read(phydev, 0x13);
 	phy_write(phydev, RTL821x_PAGE_SELECT, 0);
 
@@ -587,24 +602,36 @@ static int rtl9010a_get_features(struct phy_device *phydev)
 static int rtl9010a_read_status(struct phy_device *phydev)
 {
 	int ret;
-	u16 val;
+	int val;
 	int link_status, local_status, remote_status;
 
 	ret = genphy_read_status(phydev);
 	if (ret < 0)
 		return ret;
 
+	/* Read twice to latch; check both for errors */
 	val = phy_read(phydev, 0x01);
+	if (val < 0)
+		return val;
 	val = phy_read(phydev, 0x01);
+	if (val < 0)
+		return val;
 	link_status = val & 0x0004 ? 1 : 0;
 
 	if (phydev->speed == SPEED_1000) {
 		val = phy_read(phydev, 0x0a);
+		if (val < 0)
+			return val;
 		local_status = val & 0x2000 ? 1 : 0;
 		remote_status = val & 0x1000 ? 1 : 0;
 	} else {
-		phy_write(phydev, 0x1f, 0xa64);
+		ret = phy_write(phydev, 0x1f, 0xa64);
+		if (ret)
+			return ret;
 		val = phy_read(phydev, 0x17);
+		phy_write(phydev, 0x1f, 0);
+		if (val < 0)
+			return val;
 		local_status = val & 0x0004 ? 1 : 0;
 		remote_status = val & 0x0400 ? 1 : 0;
 	}
