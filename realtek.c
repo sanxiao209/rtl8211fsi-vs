@@ -72,22 +72,23 @@ static int rtl821x_write_page(struct phy_device *phydev, int page)
 	return __phy_write(phydev, RTL821x_PAGE_SELECT, page);
 }
 
-static int rtl8201_ack_interrupt(struct phy_device *phydev)
+static int rtl_ack_interrupt_reg(struct phy_device *phydev, int reg)
 {
 	int err;
 
-	err = phy_read(phydev, RTL8201F_ISR);
+	err = phy_read(phydev, reg);
 
 	return (err < 0) ? err : 0;
 }
 
+static int rtl8201_ack_interrupt(struct phy_device *phydev)
+{
+	return rtl_ack_interrupt_reg(phydev, RTL8201F_ISR);
+}
+
 static int rtl821x_ack_interrupt(struct phy_device *phydev)
 {
-	int err;
-
-	err = phy_read(phydev, RTL821x_INSR);
-
-	return (err < 0) ? err : 0;
+	return rtl_ack_interrupt_reg(phydev, RTL821x_INSR);
 }
 
 static int rtl8211f_ack_interrupt(struct phy_device *phydev)
@@ -111,30 +112,26 @@ static int rtl8201_config_intr(struct phy_device *phydev)
 	return phy_write_paged(phydev, 0x7, RTL8201F_IER, val);
 }
 
-static int rtl8211b_config_intr(struct phy_device *phydev)
+static int rtl821x_config_intr(struct phy_device *phydev, u16 enabled_val)
 {
-	int err;
+	u16 val;
 
 	if (phydev->interrupts == PHY_INTERRUPT_ENABLED)
-		err = phy_write(phydev, RTL821x_INER,
-				RTL8211B_INER_INIT);
+		val = enabled_val;
 	else
-		err = phy_write(phydev, RTL821x_INER, 0);
+		val = 0;
 
-	return err;
+	return phy_write(phydev, RTL821x_INER, val);
+}
+
+static int rtl8211b_config_intr(struct phy_device *phydev)
+{
+	return rtl821x_config_intr(phydev, RTL8211B_INER_INIT);
 }
 
 static int rtl8211e_config_intr(struct phy_device *phydev)
 {
-	int err;
-
-	if (phydev->interrupts == PHY_INTERRUPT_ENABLED)
-		err = phy_write(phydev, RTL821x_INER,
-				RTL8211E_INER_LINK_STATUS);
-	else
-		err = phy_write(phydev, RTL821x_INER, 0);
-
-	return err;
+	return rtl821x_config_intr(phydev, RTL8211E_INER_LINK_STATUS);
 }
 
 static int rtl8211f_config_intr(struct phy_device *phydev)
@@ -384,43 +381,48 @@ static int rtlgen_read_status(struct phy_device *phydev)
 	return rtlgen_get_speed(phydev);
 }
 
-static int rtlgen_read_mmd(struct phy_device *phydev, int devnum, u16 regnum)
+static int rtl_mmd_page_read(struct phy_device *phydev, int page, int reg)
 {
 	int ret;
 
-	if (devnum == MDIO_MMD_PCS && regnum == MDIO_PCS_EEE_ABLE) {
-		rtl821x_write_page(phydev, 0xa5c);
-		ret = __phy_read(phydev, 0x12);
-		rtl821x_write_page(phydev, 0);
-	} else if (devnum == MDIO_MMD_AN && regnum == MDIO_AN_EEE_ADV) {
-		rtl821x_write_page(phydev, 0xa5d);
-		ret = __phy_read(phydev, 0x10);
-		rtl821x_write_page(phydev, 0);
-	} else if (devnum == MDIO_MMD_AN && regnum == MDIO_AN_EEE_LPABLE) {
-		rtl821x_write_page(phydev, 0xa5d);
-		ret = __phy_read(phydev, 0x11);
-		rtl821x_write_page(phydev, 0);
-	} else {
-		ret = -EOPNOTSUPP;
-	}
+	rtl821x_write_page(phydev, page);
+	ret = __phy_read(phydev, reg);
+	rtl821x_write_page(phydev, 0);
 
 	return ret;
+}
+
+static int rtl_mmd_page_write(struct phy_device *phydev, int page, int reg,
+			      u16 val)
+{
+	int ret;
+
+	rtl821x_write_page(phydev, page);
+	ret = __phy_write(phydev, reg, val);
+	rtl821x_write_page(phydev, 0);
+
+	return ret;
+}
+
+static int rtlgen_read_mmd(struct phy_device *phydev, int devnum, u16 regnum)
+{
+	if (devnum == MDIO_MMD_PCS && regnum == MDIO_PCS_EEE_ABLE)
+		return rtl_mmd_page_read(phydev, 0xa5c, 0x12);
+	if (devnum == MDIO_MMD_AN && regnum == MDIO_AN_EEE_ADV)
+		return rtl_mmd_page_read(phydev, 0xa5d, 0x10);
+	if (devnum == MDIO_MMD_AN && regnum == MDIO_AN_EEE_LPABLE)
+		return rtl_mmd_page_read(phydev, 0xa5d, 0x11);
+
+	return -EOPNOTSUPP;
 }
 
 static int rtlgen_write_mmd(struct phy_device *phydev, int devnum, u16 regnum,
 			    u16 val)
 {
-	int ret;
+	if (devnum == MDIO_MMD_AN && regnum == MDIO_AN_EEE_ADV)
+		return rtl_mmd_page_write(phydev, 0xa5d, 0x10, val);
 
-	if (devnum == MDIO_MMD_AN && regnum == MDIO_AN_EEE_ADV) {
-		rtl821x_write_page(phydev, 0xa5d);
-		ret = __phy_write(phydev, 0x10, val);
-		rtl821x_write_page(phydev, 0);
-	} else {
-		ret = -EOPNOTSUPP;
-	}
-
-	return ret;
+	return -EOPNOTSUPP;
 }
 
 static int rtl822x_read_mmd(struct phy_device *phydev, int devnum, u16 regnum)
@@ -430,19 +432,12 @@ static int rtl822x_read_mmd(struct phy_device *phydev, int devnum, u16 regnum)
 	if (ret != -EOPNOTSUPP)
 		return ret;
 
-	if (devnum == MDIO_MMD_PCS && regnum == MDIO_PCS_EEE_ABLE2) {
-		rtl821x_write_page(phydev, 0xa6e);
-		ret = __phy_read(phydev, 0x16);
-		rtl821x_write_page(phydev, 0);
-	} else if (devnum == MDIO_MMD_AN && regnum == MDIO_AN_EEE_ADV2) {
-		rtl821x_write_page(phydev, 0xa6d);
-		ret = __phy_read(phydev, 0x12);
-		rtl821x_write_page(phydev, 0);
-	} else if (devnum == MDIO_MMD_AN && regnum == MDIO_AN_EEE_LPABLE2) {
-		rtl821x_write_page(phydev, 0xa6d);
-		ret = __phy_read(phydev, 0x10);
-		rtl821x_write_page(phydev, 0);
-	}
+	if (devnum == MDIO_MMD_PCS && regnum == MDIO_PCS_EEE_ABLE2)
+		return rtl_mmd_page_read(phydev, 0xa6e, 0x16);
+	if (devnum == MDIO_MMD_AN && regnum == MDIO_AN_EEE_ADV2)
+		return rtl_mmd_page_read(phydev, 0xa6d, 0x12);
+	if (devnum == MDIO_MMD_AN && regnum == MDIO_AN_EEE_LPABLE2)
+		return rtl_mmd_page_read(phydev, 0xa6d, 0x10);
 
 	return ret;
 }
@@ -455,11 +450,8 @@ static int rtl822x_write_mmd(struct phy_device *phydev, int devnum, u16 regnum,
 	if (ret != -EOPNOTSUPP)
 		return ret;
 
-	if (devnum == MDIO_MMD_AN && regnum == MDIO_AN_EEE_ADV2) {
-		rtl821x_write_page(phydev, 0xa6d);
-		ret = __phy_write(phydev, 0x12, val);
-		rtl821x_write_page(phydev, 0);
-	}
+	if (devnum == MDIO_MMD_AN && regnum == MDIO_AN_EEE_ADV2)
+		return rtl_mmd_page_write(phydev, 0xa6d, 0x12, val);
 
 	return ret;
 }
@@ -531,9 +523,7 @@ static bool rtlgen_supports_2_5gbps(struct phy_device *phydev)
 {
 	int val;
 
-	phy_write(phydev, RTL821x_PAGE_SELECT, 0xa61);
-	val = phy_read(phydev, 0x13);
-	phy_write(phydev, RTL821x_PAGE_SELECT, 0);
+	val = phy_read_paged(phydev, 0xa61, 0x13);
 
 	return val >= 0 && val & RTL_SUPPORTS_2500FULL;
 }
@@ -552,12 +542,7 @@ static int rtl8226_match_phy_device(struct phy_device *phydev)
 
 static int rtlgen_resume(struct phy_device *phydev)
 {
-	int ret = genphy_resume(phydev);
-
-	/* Internal PHY's from RTL8168h up may not be instantly ready */
-	msleep(20);
-
-	return ret;
+	return rtl821x_resume(phydev);
 }
 
 static int rtl9010a_config_init(struct phy_device *phydev)
